@@ -1,0 +1,5 @@
+export { AdminDashboard } from './Dashboard'
+export { AdminUsers } from './Users'
+export { AdminChallenges } from './Challenges'
+export { AdminCompetition } from './Competition'
+export { AdminConfig } from './Config'

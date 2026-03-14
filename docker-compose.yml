@@ -1,0 +1,109 @@
+version: "3.8"
+
+services:
+  # Nginx reverse proxy + frontend
+  nginx:
+    image: nginx:1.24-alpine
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - frontend_dist:/usr/share/nginx/html:ro
+    depends_on:
+      - backend
+      - frontend-build
+    restart: unless-stopped
+    networks:
+      - platform-network
+
+  # Frontend build (init container)
+  frontend-build:
+    build: ./frontend
+    volumes:
+      - frontend_dist:/app/dist
+
+  # Backend API
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"  # 暴露后端端口，方便调试 MCP WebSocket
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://benchmark:${DB_PASSWORD:-benchmark123}@postgres:5432/benchmark
+      - REDIS_URL=redis://redis:6379/0
+      - SECRET_KEY=${SECRET_KEY:-your-secret-key-change-in-production}
+      - REGISTRY_URL=http://registry:5000
+      - DEBUG=true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - platform-network
+
+  # PostgreSQL
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: benchmark
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-benchmark123}
+      POSTGRES_DB: benchmark
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U benchmark"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - platform-network
+
+  # Redis
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - platform-network
+
+  # Docker Registry
+  registry:
+    image: registry:2
+    environment:
+      REGISTRY_STORAGE_DELETE_ENABLED: "true"
+      REGISTRY_HTTP_ADDR: 0.0.0.0:5000
+    ports:
+      - "5000:5000"
+    volumes:
+      - registry_data:/var/lib/registry
+    restart: unless-stopped
+    networks:
+      - platform-network
+
+  # Build sidecar image
+  sidecar-build:
+    build: ./sidecar
+    image: platform/log-sidecar:latest
+
+  # Build challenge images
+  challenge-sql-injection:
+    build: ./challenges/web-sql-injection
+    image: platform/challenge-sql-injection:latest
+
+volumes:
+  postgres_data:
+  redis_data:
+  registry_data:
+  frontend_dist:
+
+networks:
+  platform-network:
+    name: platform-network
+    driver: bridge
